@@ -5,8 +5,12 @@
 //  - 주소의 ?d=<URL>: 상세 데이터(v2)를 저장해 둔 JSON 파일. 불러오지 못하면 # 뒤의 핵심 표로 대신합니다.
 //    v2 = v1 + {"details", "news", "filings", "comparison", "tags", "analyst", "institutional",
 //              "policy", "calendar", "valuation", "portfolio", "checklist", "earnings_history", "insiders",
-//              "dilution", "options", "signals", "risk", "opinions", "data_quality", "valuation_history"}
-//    기사·헤드라인·정책·보도자료에는 "opinion"(AI 의견), opinions[ticker][항목]에는 항목별 AI 의견이 붙습니다.
+//              "dilution", "options", "signals", "risk", "opinions", "data_quality", "valuation_history", "digests"}
+//    헤드라인·보도자료에는 "opinion"(AI 의견), opinions[ticker][항목]에는 항목별 AI 의견이 붙습니다.
+//    종목별 기사·종목별 리포트 기사·정책 검색어별 기사는 기사마다 따로 요약하지 않고 묶음 하나를 합쳐 요약합니다:
+//    digests = {"news": {티커: 묶음}, "reports": {티커: 묶음}, "policy": {검색어: 묶음}},
+//    묶음 = {"summary", "tone", "opinion", "source", "count", "bodies"}. 원문 링크는 기사 목록(news·analyst_articles·policy)에서
+//    가져와 요약 아래에 모아 보여 줍니다. digests가 없는 옛 리포트는 기사별 요약을 그대로 보여 줍니다.
 
 // ?d= 로 받을 수 있는 주소는 이 저장소의 raw 파일로 제한합니다 (누가 만든 링크로 다른 곳의 데이터를 띄우지 못하게)
 const DATA_URL_PREFIX = 'https://raw.githubusercontent.com/Doyeon88/daily-stock-report/';
@@ -594,6 +598,31 @@ function formatReportItems(analystEntry, filingInfo, ticker, analystArticles) {
   return items.sort((x, y) => (x.date < y.date ? 1 : x.date > y.date ? -1 : 0));
 }
 
+// 기사 여러 개를 하나로 합친 요약(종목별 기사·리포트 기사·정책 검색어별): 요약 줄, 호재/악재, AI 의견, 근거 표시.
+// 요약이 없으면 null.
+function formatDigest(digest) {
+  if (!digest || !digest.summary) return null;
+  const count = Number(digest.count) || 0;
+  const bodies = Number(digest.bodies) || 0;
+  const basis = digest.source === 'ai'
+    ? 'AI 종합 요약(' + (bodies ? '본문 ' + bodies + '건 포함' : '제목·발췌 기준') + ')'
+    : '기사 발췌 모음(AI 요약 없음)';
+  return {
+    summary: String(digest.summary),
+    tone: digest.tone || '',
+    opinion: digest.opinion || '',
+    label: [count ? '기사 ' + count + '건을 합쳐 요약' : '', basis, '?미검증'].filter(Boolean).join(' · '),
+  };
+}
+
+// 요약 아래에 모아 보여 줄 원문 링크: 제목 링크 + 출처·시각
+function formatArticleLinks(articles) {
+  return (articles || []).map((a) => {
+    const n = formatNews(a);
+    return { text: n.title, url: n.url, meta: n.meta };
+  });
+}
+
 // 종목별 핵심 5가지의 출처 표시
 function keyPointsLabel(entry) {
   if (!entry || !entry.points || !entry.points.length) return '';
@@ -642,6 +671,29 @@ function renderReport(doc, data) {
     parent.appendChild(box);
   };
 
+  // 요약 아래에 모아 보여 주는 원문 링크
+  const addLinks = (parent, links) => {
+    if (!links.length) return;
+    parent.appendChild(element('div', 'links-title', '링크'));
+    const ul = element('ul', 'links');
+    for (const l of links) {
+      const li = element('li');
+      li.appendChild(link(l.text, l.url));
+      if (l.meta) li.appendChild(element('span', 'meta', ' · ' + l.meta));
+      ul.appendChild(li);
+    }
+    parent.appendChild(ul);
+  };
+  // 기사 여러 개를 합친 요약 한 덩어리: 호재/악재 + 요약 + 근거 + AI 의견
+  const addDigest = (parent, d) => {
+    const box = element('div', 'digest');
+    if (d.tone) box.appendChild(element('span', 'tag ' + tagTone(d.tone), d.tone));
+    box.appendChild(element('div', 'summary', d.summary));
+    box.appendChild(element('div', 'meta', d.label));
+    addOpinion(box, d.opinion);
+    parent.appendChild(box);
+  };
+
   // 시장 맥락
   const market = (data.comparison && data.comparison.market) || [];
   const marketBox = doc.getElementById('market');
@@ -687,10 +739,12 @@ function renderReport(doc, data) {
     const ul = doc.getElementById(listId);
     for (const e of entries) {
       const li = element('li', e.tone || '');
+      if (e.tag) li.appendChild(element('span', 'tag ' + tagTone(e.tag), e.tag));
       if (e.url) li.appendChild(link(e.text, e.url)); else li.appendChild(element('span', '', e.text));
       if (e.summary) li.appendChild(element('div', 'summary', e.summary));
       if (e.meta) li.appendChild(element('div', 'meta', e.meta));
       addOpinion(li, e.opinion);
+      addLinks(li, e.links || []);
       ul.appendChild(li);
     }
     return box;
@@ -701,7 +755,16 @@ function renderReport(doc, data) {
   }));
   fill('portfolio', 'portfolio-list', formatPortfolio(data.portfolio).map((text) => ({ text })));
   const policyEntries = [];
+  const digests = data.digests || {};
   for (const group of data.policy || []) {
+    const digest = formatDigest((digests.policy || {})[group.query]);
+    if (digest) {   // 검색어별로 기사들을 합친 요약 하나 + 아래에 모은 링크
+      policyEntries.push({
+        text: String(group.query), tag: digest.tone, summary: digest.summary, meta: digest.label,
+        opinion: digest.opinion, links: formatArticleLinks(group.articles),
+      });
+      continue;
+    }
     for (const a of group.articles || []) {
       const n = formatNews(a);
       policyEntries.push({
@@ -789,7 +852,10 @@ function renderReport(doc, data) {
     const filingInfo = filings[ticker] || { filings: [], form4_count: 0 };
     const articles = news[ticker] || [];
     const keyPoints = (data.key_points || {})[ticker];
-    const reports = formatReportItems(analystEntry, filingInfo, ticker, (data.analyst_articles || {})[ticker]);
+    const newsDigest = formatDigest((digests.news || {})[ticker]);
+    const reportDigest = formatDigest((digests.reports || {})[ticker]);
+    const reportArticles = (data.analyst_articles || {})[ticker] || [];
+    const reports = formatReportItems(analystEntry, filingInfo, ticker, reportDigest ? [] : reportArticles);
     const quote = formatRow(row);
 
     const card = element('section', 'card panel');
@@ -867,8 +933,12 @@ function renderReport(doc, data) {
       addOpinion(card, opinion);
     };
 
-    // 기사: 제목 링크 + 요약 + AI 의견
-    if (articles.length) {
+    // 기사: 묶음 요약 하나 + 아래에 모은 링크 (묶음 요약이 없는 옛 리포트는 기사별 요약)
+    if (articles.length && newsDigest) {
+      card.appendChild(element('h3', '', '기사 (' + articles.length + '건 종합)'));
+      addDigest(card, newsDigest);
+      addLinks(card, formatArticleLinks(articles));
+    } else if (articles.length) {
       card.appendChild(element('h3', '', '기사 (' + articles.length + ')'));
       const ul = element('ul', 'items');
       for (const article of articles) {
@@ -884,6 +954,13 @@ function renderReport(doc, data) {
         ul.appendChild(li);
       }
       card.appendChild(ul);
+    }
+
+    // 애널리스트 리포트 기사: 묶음 요약 하나 + 아래에 모은 링크
+    if (reportDigest && reportArticles.length) {
+      card.appendChild(element('h3', '', '애널리스트 리포트 기사 (' + reportArticles.length + '건 종합)'));
+      addDigest(card, reportDigest);
+      addLinks(card, formatArticleLinks(reportArticles));
     }
 
     // 리포트: 애널리스트 의견 변경 + 공시(보도자료 요약) + 항목별 AI 의견
@@ -974,5 +1051,6 @@ if (typeof module !== 'undefined') {
     formatValuation, formatAnalyst, formatConsensus, formatHolder, formatHolderMove, formatCalendarItem, formatPortfolio, formatReportItems, keyPointsLabel,
     summaryLabel, classTag: tagTone, usd, formatEarningsHistory, formatInsiders, formatDilution, formatOptions, formatSignals,
     formatRisk, formatDataQuality, formatValuationHistory, buildValuationChartSvg,
+    formatDigest, formatArticleLinks,
   };
 }

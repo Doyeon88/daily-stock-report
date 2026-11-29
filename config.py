@@ -164,11 +164,16 @@ EMAIL_PASSWORD = os.getenv('EMAIL_PASSWORD')
 MAX_RETRIES = 3
 RETRY_DELAY = 2  # seconds
 
+# 정책·이슈(헤드라인)·리포트·기사는 모두 이 시간 안의 것만 가져온다.
+# Google News 검색이 일 단위라 24의 배수여야 한다(48시간 = 2일).
+CONTENT_LOOKBACK_HOURS = 48
+
 # 뉴스 수집 설정
 NEWS_SOURCES = ['reuters', 'marketwatch', 'cnbc', 'bloomberg']
 NEWS_LANGUAGE = 'en'
-NEWS_LIMIT = 5  # 각 종목당 상위 5개 뉴스
-NEWS_LOOKBACK_DAYS = 3  # 최근 3일 이내 뉴스만
+NEWS_LIMIT = 3  # 각 종목당 최대 3개 기사(본문이나 발췌문 등 내용이 있는 것만)
+NEWS_CANDIDATES = 5  # 요약 뒤 내용 없는 기사를 걸러내므로 여유분을 더 가져온다
+NEWS_LOOKBACK_DAYS = CONTENT_LOOKBACK_HOURS // 24
 
 # SEC EDGAR 공시 설정. SEC는 User-Agent에 연락처(이메일)를 요구하고, 없으면 403으로 거절합니다.
 # 'github'가 들어간 문자열(저장소 주소, GitHub noreply 주소)도 403이므로 일반 이메일을 쓰세요.
@@ -221,6 +226,6 @@ TIMEZONE = 'Asia/Seoul'  # 한국 표준시
 # 오늘의 헤드라인(전체 탭 맨 위): 시황·경제·원자재·여론·정치 중 주가에 영향을 줄 속보
 HEADLINE_MIN = 3
 HEADLINE_MAX = 5
-HEADLINE_LOOKBACK_HOURS = 24
+HEADLINE_LOOKBACK_HOURS = CONTENT_LOOKBACK_HOURS
 # 리포트(애널리스트 기사): 5줄 이상 요약되는 최신 N개만 남김
 ANALYST_REPORTS_PER_TICKER = 3

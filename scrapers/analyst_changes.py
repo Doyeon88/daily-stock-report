@@ -11,12 +11,12 @@ from typing import Dict, List, Optional
 import pytz
 import yfinance as yf
 
-from config import TIMEZONE
+from config import NEWS_LOOKBACK_DAYS, TIMEZONE
 from scrapers.retry import call_with_retry
 
 logger = logging.getLogger(__name__)
 
-LOOKBACK_DAYS = 7
+LOOKBACK_DAYS = NEWS_LOOKBACK_DAYS   # 투자의견·목표가 변경도 기사와 같은 48시간 창(날짜 단위라 하루 정도 더 넓게 잡힐 수 있다)
 MAX_CHANGES = 6
 PERIOD_LABELS = {'0y': '올해', '+1y': '내년', '0q': '이번 분기', '+1q': '다음 분기'}
 

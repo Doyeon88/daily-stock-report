@@ -16,7 +16,7 @@ from typing import Dict, List, Optional
 import requests
 import yfinance as yf
 
-from config import FINNHUB_API_KEY, NEWS_LIMIT, NEWS_LOOKBACK_DAYS, STOCK_NAMES
+from config import FINNHUB_API_KEY, NEWS_CANDIDATES, NEWS_LIMIT, NEWS_LOOKBACK_DAYS, STOCK_NAMES
 from scrapers.retry import call_with_retry
 
 logger = logging.getLogger(__name__)
@@ -24,7 +24,7 @@ logger = logging.getLogger(__name__)
 REQUEST_TIMEOUT = 15
 MAX_TITLE_LENGTH = 140
 MAX_SNIPPET_LENGTH = 600
-ANALYST_LOOKBACK_DAYS = 30
+ANALYST_LOOKBACK_DAYS = NEWS_LOOKBACK_DAYS
 
 
 def _finnhub_news(ticker: str, now: datetime) -> List[Dict]:
@@ -136,7 +136,10 @@ def _url_key(url: str) -> str:
 
 def _merge(articles: List[Dict], now: datetime, lookback_days: int = NEWS_LOOKBACK_DAYS,
            limit: Optional[int] = None) -> List[Dict]:
-    """Keep recent articles, drop duplicates by title or link (keeping the first seen), newest first, capped"""
+    """
+    Keep recent articles, drop duplicates by title or link (keeping the first seen), newest first, capped at
+    `limit` (default NEWS_CANDIDATES: more than NEWS_LIMIT, because articles without content are removed later)
+    """
     cutoff = now - timedelta(days=lookback_days)
     positions, merged = {}, []
     for article in sorted(
@@ -165,7 +168,7 @@ def _merge(articles: List[Dict], now: datetime, lookback_days: int = NEWS_LOOKBA
     # 요약 재료가 있는 기사(Finnhub·Yahoo의 발췌문)를 먼저 고르고, 모자라면 발췌문 없는 기사(Google News)로 채운다.
     # 고른 뒤에는 다시 최신순으로 보여 준다.
     ranked = sorted(range(len(merged)), key=lambda i: (not merged[i]['snippet'], i))
-    return [merged[i] for i in sorted(ranked[:limit or NEWS_LIMIT])]
+    return [merged[i] for i in sorted(ranked[:limit or NEWS_CANDIDATES])]
 
 
 ANALYST_WORDS = (

@@ -90,9 +90,10 @@ def test_finnhub_is_used_with_a_header_and_merged_with_google(monkeypatch):
     assert 'Analyst raises target' in titles
 
 
-def test_result_is_capped_to_the_news_limit(monkeypatch):
+def test_candidates_are_capped_to_the_candidate_limit(monkeypatch):
+    """fetch_news returns NEWS_CANDIDATES articles; main.py trims them to NEWS_LIMIT after dropping empty ones"""
     monkeypatch.setattr(news_scraper, 'FINNHUB_API_KEY', 'k')
-    monkeypatch.setattr(news_scraper, 'NEWS_LIMIT', 2)
+    monkeypatch.setattr(news_scraper, 'NEWS_CANDIDATES', 2)
     monkeypatch.setattr(news_scraper.requests, 'get', _fake_get([]))
 
     assert len(news_scraper.fetch_news(['BE'], now=NOW)['BE']) == 2

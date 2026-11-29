@@ -20,12 +20,17 @@ def _article_lines(articles: List[Dict]) -> List[str]:
         text = f"- [{(a.get('published') or '')[:10]}] {a.get('title', '')}"
         if a.get('source'):
             text += f" ({a['source']})"
-        if a.get('summary') and a.get('summary_source') == 'ai' and a.get('summary_basis') == 'body':
-            text += f" / 본문 요약: {a['summary'].replace(chr(10), ' ')[:700]}"
-        elif a.get('snippet'):
+        if a.get('snippet'):
             text += f" / 발췌: {a['snippet'][:300]}"
         lines.append(text)
     return lines
+
+
+def _digest_lines(digest: Optional[Dict]) -> List[str]:
+    """The merged summary of a group of articles (scrapers.summarizer.add_digests), as one material line"""
+    if digest and digest.get('summary'):
+        return ['- 기사들을 합친 요약: ' + digest['summary'].replace(chr(10), ' ')[:700]]
+    return []
 
 
 def _rating_line(r: Dict) -> str:
@@ -39,8 +44,12 @@ def _rating_line(r: Dict) -> str:
 def build_material(
     ticker: str, details: Optional[Dict], news: List[Dict], analyst_articles: List[Dict],
     analyst: Optional[Dict], filings: Optional[Dict],
+    news_digest: Optional[Dict] = None, report_digest: Optional[Dict] = None,
 ) -> Dict:
     """
+    Args:
+        news_digest, report_digest: the merged summaries of the ticker's news / analyst-report articles, if any
+
     Returns:
         {'text': str, 'fallback': [str]}; text is '' when there is nothing collected at all
     """
@@ -78,9 +87,10 @@ def build_material(
         fallback.append(lines[0][2:] + ' (Yahoo 집계)')
 
     if analyst_articles:
-        sections.append('[애널리스트·리포트 관련 기사]\n' + '\n'.join(_article_lines(analyst_articles)))
+        sections.append('[애널리스트·리포트 관련 기사]\n'
+                        + '\n'.join(_article_lines(analyst_articles) + _digest_lines(report_digest)))
     if news:
-        sections.append('[뉴스]\n' + '\n'.join(_article_lines(news)))
+        sections.append('[뉴스]\n' + '\n'.join(_article_lines(news) + _digest_lines(news_digest)))
 
     filing_rows = filings.get('filings') or []
     if filing_rows:

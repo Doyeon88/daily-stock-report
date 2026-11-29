@@ -17,7 +17,7 @@ from typing import Dict, List, Optional
 
 import requests
 
-from config import FINNHUB_API_KEY, HEADLINE_LOOKBACK_HOURS, HEADLINE_MAX
+from config import FINNHUB_API_KEY, HEADLINE_LOOKBACK_HOURS, HEADLINE_MAX, NEWS_LOOKBACK_DAYS
 from scrapers.news_scraper import _rss_snippet, google_news_query
 from scrapers.retry import call_with_retry
 
@@ -109,7 +109,7 @@ def _fetch_finnhub_general() -> List[Dict]:
 
 
 def _fetch_google(query: str, category: str, now: datetime) -> List[Dict]:
-    return [dict(a, category=category) for a in google_news_query(query, now, lookback_days=1)]
+    return [dict(a, category=category) for a in google_news_query(query, now, lookback_days=NEWS_LOOKBACK_DAYS)]
 
 
 def score(article: Dict, now: datetime) -> float:
@@ -123,9 +123,10 @@ def score(article: Dict, now: datetime) -> float:
 
 def fetch_candidates(now: Optional[datetime] = None) -> List[Dict]:
     """
-    Last 24 hours of market-wide articles from all sources, de-duplicated, best scores first,
-    spread over the categories (at most MAX_CANDIDATES). Each: title, source, url, published (datetime),
-    snippet, category (hint), score.
+    Last HEADLINE_LOOKBACK_HOURS hours of market-wide articles from all sources, de-duplicated, best scores first,
+    spread over the categories (at most MAX_CANDIDATES). Articles without an excerpt (title only, which is what
+    Google News usually gives) have no content to read and are left out. Each: title, source, url,
+    published (datetime), snippet, category (hint), score.
     """
     now = now or datetime.now(timezone.utc)
     jobs = [(f'{name} {category}', lambda n=name, u=url, c=category: _fetch_rss(n, u, c))
@@ -149,8 +150,9 @@ def fetch_candidates(now: Optional[datetime] = None) -> List[Dict]:
     seen, fresh = set(), []
     for article in sorted(articles, key=lambda a: a['published'], reverse=True):
         key = re.sub(r'[^a-z0-9]+', '', article['title'].lower())[:80]
-        if article['published'] < cutoff or article['published'] > now + timedelta(minutes=5) or key in seen:
-            continue
+        if (article['published'] < cutoff or article['published'] > now + timedelta(minutes=5) or key in seen
+                or not article.get('snippet')):
+            continue   # (a title-only copy is skipped before `seen`, so a copy with an excerpt can still come later)
         seen.add(key)
         article['score'] = score(article, now)
         fresh.append(article)

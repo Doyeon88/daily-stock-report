@@ -358,13 +358,3 @@ def test_page_is_read_once_per_run(monkeypatch):
     summarizer.fetch_article_text('u1')
     summarizer.fetch_article_text('u1')
     assert calls == ['u1']
-
-
-def test_reports_need_five_summary_lines_from_the_article_text():
-    def article(lines, basis='body', source='ai'):
-        return {'summary': '\n'.join('• x' for _ in range(lines)), 'summary_basis': basis, 'summary_source': source}
-    short, title_only, snippet, good1, good2, good3 = (
-        article(4), article(6, basis='title'), article(6, source='snippet'), article(5), article(7), article(6))
-    kept = summarizer.top_with_full_summary([short, title_only, snippet, good1, good2, good3], 2)
-    assert kept == [good1, good2]
-    assert summarizer.summary_lines({'summary': None}) == 0

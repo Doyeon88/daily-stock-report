@@ -13,7 +13,7 @@ import logging
 import os
 import re
 from concurrent.futures import ThreadPoolExecutor
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Union
 
 import requests
 
@@ -39,6 +39,10 @@ MAX_LINE_LENGTH = 140          # 본문 요약 한 줄 최대 길이
 MAX_KEY_POINTS = 7
 MIN_KEY_POINTS = 5
 MAX_OPINION_LENGTH = 360       # AI 의견 최대 길이
+MIN_DIGEST_LINES = 3           # 기사 여러 개를 하나로 합친 요약의 줄 수
+MAX_DIGEST_LINES = 4
+MAX_DIGEST_LINE_LENGTH = 110   # 합친 요약 한 줄 최대 길이
+MAX_DIGEST_OPINION_LENGTH = 220  # 합친 요약에 붙는 AI 의견 최대 길이
 TONES = ('호재', '중립', '악재')
 BODY_TIMEOUT = 10
 MAX_BODY_CHARS = 3500          # 기사 하나당 AI에 주는 본문 길이
@@ -240,12 +244,52 @@ def build_prompt(articles: List[Dict], bodies: Optional[Dict[int, str]] = None, 
         '문장 안에는 큰따옴표(")와 줄바꿈을 쓰지 말고 작은따옴표를 쓰세요.', '',
     ]
     lines = [line for line in lines if line is not None]
+    return '\n'.join(lines + _numbered_articles(articles, bodies))
+
+
+def _numbered_articles(articles: List[Dict], bodies: Dict[int, str]) -> List[str]:
+    """'1. 제목 / 발췌 / 본문' blocks for the prompts (bodies: 0-based position -> article text)"""
+    entries = []
     for i, a in enumerate(articles, 1):
         entry = f"{i}. 제목: {a.get('title', '')}\n   발췌: {a.get('snippet') or '(없음)'}"
         if bodies.get(i - 1):
             entry += f"\n   본문: {bodies[i - 1]}"
-        lines.append(entry)
-    return '\n'.join(lines)
+        entries.append(entry)
+    return entries
+
+
+DIGEST_OPINION_GUIDE = (
+    'AI 의견(opinion)은 1~2문장, 최대 200자입니다. 이 일이 앞으로 어떻게 진행될지(대략의 시기)와 관심 종목 중 영향을 받을 '
+    '종목의 호재·악재 여부와 이유를 씁니다. 일반 지식을 써도 되지만 확실하지 않은 것은 "~로 보인다"처럼 추정임을 드러내고, '
+    '매수·매도 권유는 하지 않습니다. 관련된 관심 종목이 없으면 그렇다고 씁니다.'
+)
+
+
+def build_digest_prompt(articles: List[Dict], bodies: Optional[Dict[int, str]] = None,
+                        context: Optional[str] = None) -> str:
+    """
+    One prompt for ALL the articles of a group: they are merged into a single short summary, with one tone and
+    one opinion for the whole group.
+    bodies: position (0-based) -> article text, for the articles whose page could be read
+    context: what the articles were collected for (a ticker or a policy search)
+    """
+    watch = watchlist_text()
+    lines = [
+        f'아래 기사 {len(articles)}개를 하나의 기사처럼 합쳐서 한국어로 요약하고, 호재/악재 판정과 AI 의견을 하나만 붙여 주세요. '
+        '영어 기사는 한국어로 옮겨 요약합니다.',
+        f'이 기사들은 {context} 관련으로 모았습니다.' if context else None,
+        f'독자의 관심 종목: {watch}.' if watch else None,
+        f'요약(lines): 기사별로 나누지 말고 전체를 {MIN_DIGEST_LINES}~{MAX_DIGEST_LINES}줄로 씁니다. 같은 내용은 하나로 합치고, '
+        f'서로 다른 중요한 내용은 빠뜨리지 않습니다. 한 줄은 한 문장(최대 {MAX_DIGEST_LINE_LENGTH - 10}자)이고, '
+        '무슨 일인지·누가·얼마(숫자)·언제 순으로 핵심만 씁니다. "본문"이 있는 기사는 본문을, 없는 기사는 제목과 발췌문이 '
+        '말하는 내용만 근거로 하며 줄 수를 채우려고 지어내지 않습니다.',
+        '요약 규칙: 주어진 본문·제목·발췌문에 있는 내용만 쓰고 추측·평가·투자 의견을 넣지 않습니다. 숫자·고유명사는 그대로 둡니다.',
+        'tone: 이 기사들 전체가 대상 종목(없으면 관심 종목 전반)에 호재·중립·악재 중 하나입니다.',
+        DIGEST_OPINION_GUIDE,
+        '출력은 JSON 객체 하나뿐입니다: {"lines": ["첫 줄", "둘째 줄"], "tone": "호재", "opinion": "..."} 입니다. '
+        '문장 안에는 큰따옴표(")와 줄바꿈을 쓰지 말고 작은따옴표를 쓰세요.', '',
+    ]
+    return '\n'.join([line for line in lines if line is not None] + _numbered_articles(articles, bodies or {}))
 
 
 def build_key_points_prompt(ticker: str, material: str) -> str:
@@ -326,6 +370,40 @@ def parse_ai_items(text: str, expected: int) -> Optional[List[Dict]]:
             return None
         items.append({'summary': summary, 'tone': tone, 'opinion': opinion})
     return items
+
+
+def _digest_lines(item) -> Optional[str]:
+    """A string stays one line; a list of strings becomes at most MAX_DIGEST_LINES bullet lines"""
+    if isinstance(item, str):
+        item = [item]
+    if not isinstance(item, list) or not item or not all(isinstance(x, str) for x in item):
+        return None
+    lines = [clip(x, MAX_DIGEST_LINE_LENGTH) for x in item if x.strip()][:MAX_DIGEST_LINES]
+    if not lines:
+        return None
+    return lines[0] if len(lines) == 1 else '\n'.join('• ' + line for line in lines)
+
+
+def parse_ai_digest(text: Optional[str]) -> Optional[Dict]:
+    """{'summary', 'tone', 'opinion'} from the model's JSON object for one group; None if it is missing or unusable"""
+    match = re.search(r'\{.*\}', text or '', re.S)
+    if not match:
+        return None
+    try:
+        data = json.loads(match.group(0))
+    except ValueError:
+        return None
+    if not isinstance(data, dict):
+        return None
+    summary = _digest_lines(data.get('lines', data.get('summary')))
+    if not summary:
+        return None
+    opinion = data.get('opinion')
+    return {
+        'summary': summary,
+        'tone': data.get('tone') if data.get('tone') in TONES else None,
+        'opinion': clip(opinion, MAX_DIGEST_OPINION_LENGTH) if isinstance(opinion, str) and opinion.strip() else None,
+    }
 
 
 def parse_ai_summaries(text: str, expected: int) -> Optional[List[str]]:
@@ -429,6 +507,22 @@ def ai_summaries(articles: List[Dict], bodies: Optional[Dict[int, str]] = None,
     return None
 
 
+def ai_digest(articles: List[Dict], bodies: Optional[Dict[int, str]] = None,
+              context: Optional[str] = None) -> Optional[Dict]:
+    """One {'summary', 'tone', 'opinion'} for all the articles together, or None"""
+    if not articles:
+        return None
+    prompt = build_digest_prompt(articles, bodies, context)
+    for attempt in (1, 2):
+        text = ai_text(prompt)
+        digest = parse_ai_digest(text)
+        if digest or text is None:
+            return digest
+        logger.warning(f"AI digest answer unusable (attempt {attempt}/2, {len(articles)} articles): "
+                       f"{(text or '')[:200]!r} ... {(text or '')[-120:]!r}")
+    return None
+
+
 def ai_key_points(ticker: str, material: str) -> Optional[List[str]]:
     points = parse_ai_list(ai_text(build_key_points_prompt(ticker, material)))
     return points[:MAX_KEY_POINTS] if points else None
@@ -510,17 +604,79 @@ def keep_readable(articles: List[Dict], keep: int) -> List[Dict]:
     return [a for a, text in zip(articles, texts) if text][:keep]
 
 
-def summary_lines(article: Dict) -> int:
-    """Number of lines in an article's summary (bullet lines separated by newlines)"""
-    summary = article.get('summary') or ''
-    return len([line for line in summary.split('\n') if line.strip()])
+def has_content(article: Dict, body: str = '') -> bool:
+    """
+    The article has something to show besides its title: its page text (`body`) or an excerpt.
+    A title alone (page unreadable, no excerpt, not even the page's og:description) is not content.
+    """
+    return bool(body) or bool(article.get('snippet'))
 
 
-def top_with_full_summary(articles: List[Dict], keep: int, min_lines: int = MIN_KEY_POINTS) -> List[Dict]:
-    """The first `keep` articles with an AI summary of the article text that has at least `min_lines` lines"""
-    good = [a for a in articles
-            if a.get('summary_source') == 'ai' and a.get('summary_basis') == 'body' and summary_lines(a) >= min_lines]
-    return good[:keep]
+def add_digests(groups: List[List[Dict]], keep: Union[int, List[int]],
+                contexts: Optional[List[Optional[str]]] = None, fetch_pages: bool = True) -> List[Optional[Dict]]:
+    """
+    Merge the articles of each group into ONE short digest instead of summarizing them one by one.
+
+    Every article's page is read (articles with neither text nor excerpt fall back to the page's og:description).
+    Each group list is then cut IN PLACE to its first `keep` articles (newest first, as given) that have content;
+    title-only articles are dropped. One AI call per group writes a single 3-4 line summary of the kept articles
+    together, with one tone and one opinion; the tone is also stored on the kept articles as 'ai_tag' (tagging).
+    An article that appears in several groups is read once.
+
+    Args:
+        groups: lists of articles (e.g. one per ticker, one per policy search)
+        keep: most articles kept per group (one number for all groups, or one per group)
+        contexts: per group, what the articles were collected for (a ticker, a policy search)
+        fetch_pages: read each article's page; False = use the excerpts only
+
+    Returns:
+        Per group {'summary', 'tone', 'opinion', 'source' ('ai' | 'snippet'), 'count' (articles merged),
+        'bodies' (of them read in full)}, or None when the group has no article with content. Without a working AI
+        the digest is made of the articles' excerpts (source 'snippet', no tone or opinion).
+    """
+    seen = set()
+    everyone = [a for group in groups for a in group if id(a) not in seen and not seen.add(id(a))]
+    bodies: Dict[int, str] = {}      # id(article) -> article text (kept out of the published article)
+    if fetch_pages and everyone:
+        with ThreadPoolExecutor(max_workers=MAX_WORKERS) as pool:
+            for article, text in zip(everyone, pool.map(lambda a: fetch_article_text(a.get('url') or ''), everyone)):
+                if text:
+                    bodies[id(article)] = text
+        missing = [a for a in everyone if not a.get('snippet') and id(a) not in bodies]
+        with ThreadPoolExecutor(max_workers=MAX_WORKERS) as pool:
+            for article, text in zip(missing, pool.map(lambda a: fetch_page_description(a.get('url') or ''), missing)):
+                article['snippet'] = clip(text, 600)
+        logger.info(f"Article text read for {len(bodies)}/{len(everyone)} articles")
+
+    keeps = keep if isinstance(keep, list) else [keep] * len(groups)
+    for group, limit in zip(groups, keeps):
+        group[:] = [a for a in group if has_content(a, bodies.get(id(a), ''))][:limit]
+
+    def digest(job):
+        group, context = job
+        group_bodies = {i: bodies[id(a)] for i, a in enumerate(group) if id(a) in bodies}
+        result = ai_digest(group, group_bodies, context) if group else None
+        return group_bodies, result
+
+    jobs = [(group, contexts[i] if contexts and i < len(contexts) else None) for i, group in enumerate(groups)]
+    with ThreadPoolExecutor(max_workers=AI_WORKERS) as pool:
+        results = list(pool.map(digest, jobs))
+
+    digests: List[Optional[Dict]] = []
+    for (group, _), (group_bodies, result) in zip(jobs, results):
+        if not group:
+            digests.append(None)
+        elif result:
+            for article in group:
+                if result.get('tone'):
+                    article['ai_tag'] = result['tone']
+            digests.append(dict(result, source='ai', count=len(group), bodies=len(group_bodies)))
+        else:
+            lines = [clip(a['snippet'], MAX_DIGEST_LINE_LENGTH) for a in group if a.get('snippet')]
+            summary = _digest_lines(lines)
+            digests.append({'summary': summary, 'tone': None, 'opinion': None, 'source': 'snippet',
+                            'count': len(group), 'bodies': len(group_bodies)} if summary else None)
+    return digests
 
 
 def add_key_points(materials: Dict[str, Dict]) -> Dict[str, Dict]:
