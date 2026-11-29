@@ -64,4 +64,5 @@ def build_full_payload(report: Dict) -> Dict:
         'risk': report.get('risk') or {},
         'opinions': report.get('opinions') or {},
         'data_quality': report.get('data_quality') or {},
+        'valuation_history': report.get('valuation_history') or {},
     }

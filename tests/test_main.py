@@ -12,7 +12,7 @@ from notifications import fcm_notifier, report_publisher
 from scrapers import (
     analyst_changes, competitor_scraper, consensus, dilution, earnings_history, headlines, insiders, institutional,
     news_scraper, options_activity, policy_tracker, price_history, sec_filings, stock_details, summarizer,
-    yfinance_scraper
+    valuation_history, yfinance_scraper
 )
 
 OPTIONAL_COLLECTORS = (
@@ -36,6 +36,7 @@ OPTIONAL_COLLECTORS = (
     (dilution, 'fetch_dilution', {}),
     (options_activity, 'fetch_options', {}),
     (price_history, 'fetch_price_history', {}),
+    (valuation_history, 'fetch_valuation_history', {}),
 )
 
 
@@ -137,3 +138,20 @@ def test_collected_extras_reach_the_report_and_the_published_link(monkeypatch):
     assert report['tags'] == {'A': '중립'}
     assert 'A RSI 25 과매도' in report['flags']
     assert report['data_url'] == 'https://raw.example/report.json'
+
+
+def test_price_and_per_history_reaches_the_report(monkeypatch):
+    ticker = main.STOCKS_TO_TRACK[0]    # the data-quality section is built per watchlist ticker
+    history = {ticker: {'d': ['2026-01-02', '2026-01-09'], 'p': [10.0, 11.0], 'pe': [None, 20.0]}}
+    monkeypatch.setattr(valuation_history, 'fetch_valuation_history', MagicMock(return_value=history))
+    send_report = MagicMock(return_value=True)
+    monkeypatch.setattr(yfinance_scraper, 'fetch_stock_data', MagicMock(return_value={ticker: _ok(ticker)}))
+    monkeypatch.setattr(fcm_notifier, 'send_report', send_report)
+
+    main.main()
+
+    report = send_report.call_args[0][0]
+    assert report['valuation_history'] == history
+    assert '주가·PER 이력' not in report['data_quality'][ticker]['missing']
+    others = [t for t in main.STOCKS_TO_TRACK if t != ticker]
+    assert all('주가·PER 이력' in report['data_quality'][t]['missing'] for t in others)

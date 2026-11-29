@@ -68,7 +68,7 @@ def main():
         from scrapers import (
             analyst_changes, competitor_scraper, consensus, dilution, earnings_history, headlines, insiders,
             institutional, news_scraper, options_activity, policy_tracker, price_history, sec_filings, stock_details,
-            summarizer, yfinance_scraper
+            summarizer, valuation_history, yfinance_scraper
         )
         from processors import (
             calendar_events, data_quality, key_points, opinion_material, portfolio, report_generator, signals, tagging,
@@ -164,6 +164,8 @@ def main():
         dilution_data = _collect_optional("Dilution check", lambda: dilution.fetch_dilution(STOCKS_TO_TRACK), {})
         option_data = _collect_optional(
             "Options", lambda: options_activity.fetch_options(STOCKS_TO_TRACK, stock_data, details), {})
+        valuation_data = _collect_optional(
+            "Price and PER history", lambda: valuation_history.fetch_valuation_history(STOCKS_TO_TRACK), {})
         history = _collect_optional("Price history", lambda: price_history.fetch_price_history(STOCKS_TO_TRACK), {})
         signal_data = _collect_optional("Technical signals", lambda: signals.build_signals(history, STOCKS_TO_TRACK), {})
         risk = _collect_optional("Risk metrics", lambda: signals.risk_metrics(history, STOCKS_TO_TRACK), {})
@@ -207,7 +209,7 @@ def main():
 
         sections = {'details': details, 'news': news, 'filings': filings, 'analyst': analyst,
                     'earnings_history': earnings, 'insiders': insider, 'dilution': dilution_data,
-                    'options': option_data, 'signals': signal_data}
+                    'options': option_data, 'signals': signal_data, 'valuation_history': valuation_data}
         quality = _collect_optional(
             "Data quality", lambda: data_quality.build_data_quality(STOCKS_TO_TRACK, sections), {})
 
@@ -222,6 +224,7 @@ def main():
             'checklist': calendar_events.build_checklists(STOCKS_TO_TRACK, calendar, CHECKLIST),
             'earnings_history': earnings, 'insiders': insider, 'dilution': dilution_data, 'options': option_data,
             'signals': signal_data, 'risk': risk, 'opinions': opinions, 'data_quality': quality,
+            'valuation_history': valuation_data,
         }
 
         # CEO social media monitoring is not implemented

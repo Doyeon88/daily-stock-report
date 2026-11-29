@@ -132,7 +132,7 @@ def generate_report(
         comparison: competitor and market changes (scrapers.competitor_scraper), optional
         extras: optional sections: 'analyst', 'institutional', 'policy', 'calendar', 'valuation',
                 'portfolio', 'checklist', 'earnings_history', 'insiders', 'dilution', 'options', 'signals',
-                'risk', 'opinions', 'data_quality' (each already computed by its own module); the newer
+                'risk', 'opinions', 'data_quality', 'valuation_history' (each already computed by its own module); the newer
                 sections also add signal lines (build_extra_flags)
 
     Returns:
