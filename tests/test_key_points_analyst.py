@@ -73,6 +73,18 @@ def test_material_contains_only_collected_facts():
     assert any('호재 1' in f for f in material['fallback'])
 
 
+def test_material_includes_the_merged_summaries_of_the_news_and_the_reports():
+    digest = {'summary': '• 수주 증가\n• 가이던스 상향', 'tone': '호재', 'opinion': '의견', 'count': 2}
+    material = key_points.build_material(
+        'BE', {}, [{'title': 'BE wins deal', 'published': '2026-11-16T00:00', 'snippet': 'excerpt'}],
+        [{'title': 'UBS raises BE target', 'published': '2026-11-15T00:00'}], {}, {},
+        news_digest=digest, report_digest={'summary': '목표가 상향'})
+    text = material['text']
+    assert '- 기사들을 합친 요약: • 수주 증가 • 가이던스 상향' in text      # the lines are joined, not left as separate bullets
+    assert '- 기사들을 합친 요약: 목표가 상향' in text
+    assert '의견' not in text                                              # the AI's own opinion is not fed back as a fact
+
+
 def test_material_is_empty_without_any_data():
     assert key_points.build_material('X', {}, [], [], {}, {}) == {'text': '', 'fallback': []}
 

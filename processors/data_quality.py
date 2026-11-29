@@ -8,7 +8,7 @@ from typing import Dict, List
 SECTIONS = (
     ('details', '가격 지표'), ('news', '기사'), ('filings', '공시'), ('analyst', '애널리스트'),
     ('earnings_history', '실적 이력'), ('insiders', '내부자 거래'), ('dilution', '희석 점검'),
-    ('options', '옵션'), ('signals', '기술적 신호'),
+    ('options', '옵션'), ('signals', '기술적 신호'), ('valuation_history', '주가·PER 이력'),
 )
 PRESENCE_ONLY = {'filings', 'insiders'}
 

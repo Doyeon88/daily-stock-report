@@ -5,8 +5,12 @@
 //  - 주소의 ?d=<URL>: 상세 데이터(v2)를 저장해 둔 JSON 파일. 불러오지 못하면 # 뒤의 핵심 표로 대신합니다.
 //    v2 = v1 + {"details", "news", "filings", "comparison", "tags", "analyst", "institutional",
 //              "policy", "calendar", "valuation", "portfolio", "checklist", "earnings_history", "insiders",
-//              "dilution", "options", "signals", "risk", "opinions", "data_quality"}
-//    기사·헤드라인·정책·보도자료에는 "opinion"(AI 의견), opinions[ticker][항목]에는 항목별 AI 의견이 붙습니다.
+//              "dilution", "options", "signals", "risk", "opinions", "data_quality", "valuation_history", "digests"}
+//    헤드라인·보도자료에는 "opinion"(AI 의견), opinions[ticker][항목]에는 항목별 AI 의견이 붙습니다.
+//    종목별 기사·종목별 리포트 기사·정책 검색어별 기사는 기사마다 따로 요약하지 않고 묶음 하나를 합쳐 요약합니다:
+//    digests = {"news": {티커: 묶음}, "reports": {티커: 묶음}, "policy": {검색어: 묶음}},
+//    묶음 = {"summary", "tone", "opinion", "source", "count", "bodies"}. 원문 링크는 기사 목록(news·analyst_articles·policy)에서
+//    가져와 요약 아래에 모아 보여 줍니다. digests가 없는 옛 리포트는 기사별 요약을 그대로 보여 줍니다.
 
 // ?d= 로 받을 수 있는 주소는 이 저장소의 raw 파일로 제한합니다 (누가 만든 링크로 다른 곳의 데이터를 띄우지 못하게)
 const DATA_URL_PREFIX = 'https://raw.githubusercontent.com/Doyeon88/daily-stock-report/';
@@ -383,6 +387,132 @@ function formatDataQuality(entry) {
   return '데이터 부족: ' + entry.missing.join(', ') + ' (' + entry.collected + '/' + entry.total + ' 수집)';
 }
 
+// 8번: 5년 주가와 PER (주봉). 요약 줄: 현재 PER·5년 중앙값·분위, PER을 계산하지 못한 구간, 5년 주가 변화
+function formatValuationHistory(entry) {
+  if (!entry || (entry.p || []).length < 2 || !Array.isArray(entry.d) || !entry.d.length) return [];
+  const lines = [];
+  if (has(entry.latest_pe)) {
+    lines.push({
+      text: '현재 PER ' + Number(entry.latest_pe).toFixed(1) + '배'
+        + (has(entry.median_pe) ? ' · ' + (entry.years || 5) + '년 중앙값 ' + Number(entry.median_pe).toFixed(1) + '배' : '')
+        + (has(entry.pe_percentile) ? ' · ' + (entry.years || 5) + '년 내 하위 ' + entry.pe_percentile + '% 수준(낮을수록 과거 대비 저렴)' : ''),
+      tone: '',
+    });
+  } else if (entry.loss_weeks) {
+    lines.push({ text: '현재 PER 없음: 최근 4분기 EPS 합이 0 이하(적자)', tone: '' });
+  } else {
+    lines.push({ text: 'PER 이력 없음: 분기 EPS를 충분히 가져오지 못했습니다(주가만 표시)', tone: '' });
+  }
+  const gaps = [];
+  if (entry.loss_weeks) gaps.push('적자 ' + entry.loss_weeks + '주');
+  if (entry.no_eps_weeks) gaps.push('EPS 이력 없음 ' + entry.no_eps_weeks + '주');
+  if (entry.capped_weeks) gaps.push('200배 초과 생략 ' + entry.capped_weeks + '주');
+  if (gaps.length) lines.push({ text: 'PER을 그리지 않은 구간: ' + gaps.join(' · '), tone: '' });
+  const first = Number(entry.p[0]);
+  const last = Number(entry.p[entry.p.length - 1]);
+  if (first > 0 && Number.isFinite(last)) {
+    const change = (last / first - 1) * 100;
+    lines.push({ text: '주가 ' + money(first) + ' → ' + money(last) + ' (' + signed(change, 0) + ', ' + String(entry.d[0]).slice(0, 4) + '년~)', tone: toneOf(change) });
+  }
+  return lines;
+}
+
+// 주가(왼쪽 축, 파랑)와 PER(오른쪽 축)을 한 그래프에 겹쳐 그린다. 외부 라이브러리 없이 SVG 문자열을 만든다.
+// 숫자와 'YYYY-MM-DD' 형식을 확인한 날짜만 쓰므로 innerHTML에 넣어도 안전하다. 쓸 수 없는 자료면 ''.
+const VALUATION_CHART = { width: 320, height: 190, left: 38, right: 34, top: 16, bottom: 20 };
+const PRICE_COLOR = '#1a73e8';
+const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
+
+function buildValuationChartSvg(entry) {
+  if (!entry || !Array.isArray(entry.d) || !Array.isArray(entry.p) || !Array.isArray(entry.pe)) return '';
+  const n = entry.d.length;
+  if (n < 2 || entry.p.length !== n || entry.pe.length !== n) return '';
+  const times = entry.d.map((d) => (ISO_DAY.test(String(d)) ? Date.parse(String(d) + 'T00:00:00Z') : NaN));
+  const prices = entry.p.map(Number);
+  if (times.some((t) => !Number.isFinite(t)) || prices.some((p) => !Number.isFinite(p))) return '';
+  const pes = entry.pe.map((v) => (v === null || v === undefined || !Number.isFinite(Number(v)) ? null : Number(v)));
+
+  const { width, height, left, right, top, bottom } = VALUATION_CHART;
+  const plotW = width - left - right;
+  const plotH = height - top - bottom;
+  const minT = times[0];
+  const maxT = times[n - 1];
+  const px = (t) => left + (maxT === minT ? plotW / 2 : ((t - minT) / (maxT - minT)) * plotW);
+  const range = (values, pad) => {
+    const lo = Math.min(...values);
+    const hi = Math.max(...values);
+    const margin = (hi - lo || Math.abs(hi) || 1) * pad;
+    return { lo: lo - margin, hi: hi + margin };
+  };
+  const priceRange = range(prices, 0.05);
+  const known = pes.filter((v) => v !== null);
+  const peRange = known.length ? range(known, 0.08) : null;
+  if (peRange) peRange.lo = Math.max(0, peRange.lo);
+  const py = (v, r) => top + plotH * (1 - (v - r.lo) / (r.hi - r.lo));
+  const f1 = (v) => v.toFixed(1);
+  const axisLabel = (v) => (Math.abs(v) >= 100 ? v.toFixed(0) : Math.abs(v) >= 10 ? v.toFixed(1) : v.toFixed(2));
+
+  let svg = '<svg class="chart" viewBox="0 0 ' + width + ' ' + height + '" role="img" aria-label="'
+    + (entry.years || 5) + '년 주가와 PER 겹침 그래프">';
+  // 가로 눈금: 두 축을 같은 간격으로 나눠 왼쪽엔 주가, 오른쪽엔 PER 값을 적는다
+  for (let i = 0; i <= 3; i++) {
+    const y = top + (plotH * i) / 3;
+    const priceAt = priceRange.hi - ((priceRange.hi - priceRange.lo) * i) / 3;
+    svg += '<line x1="' + left + '" x2="' + (width - right) + '" y1="' + f1(y) + '" y2="' + f1(y)
+      + '" stroke="currentColor" stroke-opacity="0.15" stroke-width="0.5" />'
+      + '<text x="' + (left - 3) + '" y="' + f1(y + 2.5) + '" text-anchor="end" font-size="8" fill="' + PRICE_COLOR + '">'
+      + axisLabel(priceAt) + '</text>';
+    if (peRange) {
+      const peAt = peRange.hi - ((peRange.hi - peRange.lo) * i) / 3;
+      svg += '<text x="' + (width - right + 3) + '" y="' + f1(y + 2.5) + '" font-size="8" fill="currentColor">'
+        + axisLabel(peAt) + 'x</text>';
+    }
+  }
+  // 연도 눈금: 해가 바뀌는 첫 주. 자료가 연말에 시작해 첫 라벨이 다음 라벨과 붙으면 첫 라벨을 뺀다.
+  const yearTicks = [];
+  for (let i = 0; i < n; i++) {
+    if (i === 0 || entry.d[i].slice(0, 4) !== entry.d[i - 1].slice(0, 4)) {
+      yearTicks.push({ x: px(times[i]), year: entry.d[i].slice(0, 4) });
+    }
+  }
+  if (yearTicks.length > 1 && yearTicks[1].x - yearTicks[0].x < 24) yearTicks.shift();
+  for (const tick of yearTicks) {
+    svg += '<text x="' + f1(tick.x) + '" y="' + (height - 6) + '" text-anchor="middle" font-size="8" fill="currentColor" fill-opacity="0.7">'
+      + tick.year + '</text>';
+  }
+  // 범례
+  svg += '<text x="' + left + '" y="9" font-size="8.5"><tspan fill="' + PRICE_COLOR + '">― 주가(왼쪽)</tspan>'
+    + (peRange ? '<tspan fill="currentColor" dx="8">― PER(오른쪽)</tspan>' : '<tspan fill="currentColor" dx="8">PER 없음</tspan>')
+    + '</text>';
+  // PER 선: 값이 없는 구간(적자·이력 없음·200배 초과)에서 끊는다
+  if (peRange) {
+    const segments = [];
+    let current = [];
+    for (let i = 0; i < n; i++) {
+      if (pes[i] === null) {
+        if (current.length) segments.push(current);
+        current = [];
+      } else {
+        current.push([px(times[i]), py(pes[i], peRange)]);
+      }
+    }
+    if (current.length) segments.push(current);
+    for (const s of segments) {
+      const points = s.length === 1 ? [s[0], [s[0][0] + 0.01, s[0][1]]] : s;   // 한 점짜리 구간은 둥근 점으로 보인다
+      svg += '<path d="M' + points.map((p) => f1(p[0]) + ' ' + f1(p[1])).join(' L') + '" fill="none" stroke="currentColor"'
+        + ' stroke-opacity="0.85" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round" />';
+    }
+  }
+  svg += '<path d="M' + prices.map((p, i) => f1(px(times[i])) + ' ' + f1(py(p, priceRange))).join(' L')
+    + '" fill="none" stroke="' + PRICE_COLOR + '" stroke-width="1.4" stroke-linejoin="round" />';
+  // 마지막 값 표시
+  svg += '<circle cx="' + f1(px(times[n - 1])) + '" cy="' + f1(py(prices[n - 1], priceRange)) + '" r="2" fill="' + PRICE_COLOR + '" />';
+  if (peRange && pes[n - 1] !== null) {
+    svg += '<circle cx="' + f1(px(times[n - 1])) + '" cy="' + f1(py(pes[n - 1], peRange)) + '" r="2" fill="currentColor" />';
+  }
+  return svg + '</svg>';
+}
+
 function formatCalendarItem(item) {
   const dday = item.dday === 0 ? 'D-DAY' : 'D-' + item.dday;
   return {
@@ -468,6 +598,31 @@ function formatReportItems(analystEntry, filingInfo, ticker, analystArticles) {
   return items.sort((x, y) => (x.date < y.date ? 1 : x.date > y.date ? -1 : 0));
 }
 
+// 기사 여러 개를 하나로 합친 요약(종목별 기사·리포트 기사·정책 검색어별): 요약 줄, 호재/악재, AI 의견, 근거 표시.
+// 요약이 없으면 null.
+function formatDigest(digest) {
+  if (!digest || !digest.summary) return null;
+  const count = Number(digest.count) || 0;
+  const bodies = Number(digest.bodies) || 0;
+  const basis = digest.source === 'ai'
+    ? 'AI 종합 요약(' + (bodies ? '본문 ' + bodies + '건 포함' : '제목·발췌 기준') + ')'
+    : '기사 발췌 모음(AI 요약 없음)';
+  return {
+    summary: String(digest.summary),
+    tone: digest.tone || '',
+    opinion: digest.opinion || '',
+    label: [count ? '기사 ' + count + '건을 합쳐 요약' : '', basis, '?미검증'].filter(Boolean).join(' · '),
+  };
+}
+
+// 요약 아래에 모아 보여 줄 원문 링크: 제목 링크 + 출처·시각
+function formatArticleLinks(articles) {
+  return (articles || []).map((a) => {
+    const n = formatNews(a);
+    return { text: n.title, url: n.url, meta: n.meta };
+  });
+}
+
 // 종목별 핵심 5가지의 출처 표시
 function keyPointsLabel(entry) {
   if (!entry || !entry.points || !entry.points.length) return '';
@@ -516,6 +671,29 @@ function renderReport(doc, data) {
     parent.appendChild(box);
   };
 
+  // 요약 아래에 모아 보여 주는 원문 링크
+  const addLinks = (parent, links) => {
+    if (!links.length) return;
+    parent.appendChild(element('div', 'links-title', '링크'));
+    const ul = element('ul', 'links');
+    for (const l of links) {
+      const li = element('li');
+      li.appendChild(link(l.text, l.url));
+      if (l.meta) li.appendChild(element('span', 'meta', ' · ' + l.meta));
+      ul.appendChild(li);
+    }
+    parent.appendChild(ul);
+  };
+  // 기사 여러 개를 합친 요약 한 덩어리: 호재/악재 + 요약 + 근거 + AI 의견
+  const addDigest = (parent, d) => {
+    const box = element('div', 'digest');
+    if (d.tone) box.appendChild(element('span', 'tag ' + tagTone(d.tone), d.tone));
+    box.appendChild(element('div', 'summary', d.summary));
+    box.appendChild(element('div', 'meta', d.label));
+    addOpinion(box, d.opinion);
+    parent.appendChild(box);
+  };
+
   // 시장 맥락
   const market = (data.comparison && data.comparison.market) || [];
   const marketBox = doc.getElementById('market');
@@ -561,10 +739,12 @@ function renderReport(doc, data) {
     const ul = doc.getElementById(listId);
     for (const e of entries) {
       const li = element('li', e.tone || '');
+      if (e.tag) li.appendChild(element('span', 'tag ' + tagTone(e.tag), e.tag));
       if (e.url) li.appendChild(link(e.text, e.url)); else li.appendChild(element('span', '', e.text));
       if (e.summary) li.appendChild(element('div', 'summary', e.summary));
       if (e.meta) li.appendChild(element('div', 'meta', e.meta));
       addOpinion(li, e.opinion);
+      addLinks(li, e.links || []);
       ul.appendChild(li);
     }
     return box;
@@ -575,7 +755,16 @@ function renderReport(doc, data) {
   }));
   fill('portfolio', 'portfolio-list', formatPortfolio(data.portfolio).map((text) => ({ text })));
   const policyEntries = [];
+  const digests = data.digests || {};
   for (const group of data.policy || []) {
+    const digest = formatDigest((digests.policy || {})[group.query]);
+    if (digest) {   // 검색어별로 기사들을 합친 요약 하나 + 아래에 모은 링크
+      policyEntries.push({
+        text: String(group.query), tag: digest.tone, summary: digest.summary, meta: digest.label,
+        opinion: digest.opinion, links: formatArticleLinks(group.articles),
+      });
+      continue;
+    }
     for (const a of group.articles || []) {
       const n = formatNews(a);
       policyEntries.push({
@@ -663,7 +852,10 @@ function renderReport(doc, data) {
     const filingInfo = filings[ticker] || { filings: [], form4_count: 0 };
     const articles = news[ticker] || [];
     const keyPoints = (data.key_points || {})[ticker];
-    const reports = formatReportItems(analystEntry, filingInfo, ticker, (data.analyst_articles || {})[ticker]);
+    const newsDigest = formatDigest((digests.news || {})[ticker]);
+    const reportDigest = formatDigest((digests.reports || {})[ticker]);
+    const reportArticles = (data.analyst_articles || {})[ticker] || [];
+    const reports = formatReportItems(analystEntry, filingInfo, ticker, reportDigest ? [] : reportArticles);
     const quote = formatRow(row);
 
     const card = element('section', 'card panel');
@@ -693,6 +885,20 @@ function renderReport(doc, data) {
       list.appendChild(element('dd', line.tone, line.text));
     }
     if (lines.length) card.appendChild(list);
+
+    // 5년 주가와 PER 겹침 그래프 (계산한 추정치)
+    const valuationHistory = (data.valuation_history || {})[ticker];
+    const chartSvg = buildValuationChartSvg(valuationHistory);
+    if (chartSvg) {
+      card.appendChild(element('h3', '', '주가와 PER · ' + (valuationHistory.years || 5) + '년 주봉 (직전 4분기 EPS로 계산한 추정)'));
+      const wrap = element('div', 'chart-wrap');
+      wrap.innerHTML = chartSvg;
+      card.appendChild(wrap);
+      const summary = element('ul', 'items');
+      for (const entry of formatValuationHistory(valuationHistory)) summary.appendChild(element('li', entry.tone || '', entry.text));
+      card.appendChild(summary);
+      card.appendChild(element('div', 'meta', 'PER = 주별 마지막 종가 ÷ 그 시점까지 발표된 직전 4분기 EPS 합. EPS는 Yahoo 집계(애널리스트 기준·GAAP과 다를 수 있음)라 참고용입니다.'));
+    }
 
     const addList = (title, entries) => {
       if (!entries.length) return;
@@ -727,8 +933,12 @@ function renderReport(doc, data) {
       addOpinion(card, opinion);
     };
 
-    // 기사: 제목 링크 + 요약 + AI 의견
-    if (articles.length) {
+    // 기사: 묶음 요약 하나 + 아래에 모은 링크 (묶음 요약이 없는 옛 리포트는 기사별 요약)
+    if (articles.length && newsDigest) {
+      card.appendChild(element('h3', '', '기사 (' + articles.length + '건 종합)'));
+      addDigest(card, newsDigest);
+      addLinks(card, formatArticleLinks(articles));
+    } else if (articles.length) {
       card.appendChild(element('h3', '', '기사 (' + articles.length + ')'));
       const ul = element('ul', 'items');
       for (const article of articles) {
@@ -744,6 +954,13 @@ function renderReport(doc, data) {
         ul.appendChild(li);
       }
       card.appendChild(ul);
+    }
+
+    // 애널리스트 리포트 기사: 묶음 요약 하나 + 아래에 모은 링크
+    if (reportDigest && reportArticles.length) {
+      card.appendChild(element('h3', '', '애널리스트 리포트 기사 (' + reportArticles.length + '건 종합)'));
+      addDigest(card, reportDigest);
+      addLinks(card, formatArticleLinks(reportArticles));
     }
 
     // 리포트: 애널리스트 의견 변경 + 공시(보도자료 요약) + 항목별 AI 의견
@@ -833,6 +1050,7 @@ if (typeof module !== 'undefined') {
     formatFiling, formatNews, formatNewsTime, formatHeadline, renderReport, DATA_URL_PREFIX,
     formatValuation, formatAnalyst, formatConsensus, formatHolder, formatHolderMove, formatCalendarItem, formatPortfolio, formatReportItems, keyPointsLabel,
     summaryLabel, classTag: tagTone, usd, formatEarningsHistory, formatInsiders, formatDilution, formatOptions, formatSignals,
-    formatRisk, formatDataQuality,
+    formatRisk, formatDataQuality, formatValuationHistory, buildValuationChartSvg,
+    formatDigest, formatArticleLinks,
   };
 }

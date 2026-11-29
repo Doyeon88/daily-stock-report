@@ -21,7 +21,7 @@ ATOM = b"""<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom"><entry
 <link href="https://fed.test/a"/><updated>2026-11-17T19:00:00Z</updated><summary>Policy update</summary></entry></feed>"""
 
 
-def article(title, hours_ago, category='시황', snippet='', source='S'):
+def article(title, hours_ago, category='시황', snippet='An excerpt of the story.', source='S'):
     return {'title': title, 'source': source, 'url': f'https://x.test/{title.replace(" ", "-")}',
             'published': NOW - timedelta(hours=hours_ago), 'category': category, 'snippet': snippet}
 
@@ -43,7 +43,7 @@ def test_breaking_fresh_stories_score_higher():
 def test_candidates_are_recent_unique_and_spread_over_categories(monkeypatch):
     monkeypatch.setattr(headlines, 'FINNHUB_API_KEY', None)
     monkeypatch.setattr(headlines, 'call_with_retry', lambda fetch, description: fetch())
-    old = article('Old story', 30)
+    old = article('Old story', headlines.HEADLINE_LOOKBACK_HOURS + 12)
     dup = article('Oil jumps again', 2, '원자재')
     pool = {
         '시황': [article('Stocks slide on Fed worries', 1), old],

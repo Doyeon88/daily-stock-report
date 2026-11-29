@@ -27,27 +27,11 @@
       "scenario_note": "사용자 시나리오(제 추정). 27년 컨센 근접, 28·29년은 가정"
     },
     {
-      "symbol": "INIO",
-      "name": "INNIO",
-      "competitors": [
-        "CAT",
-        "EROC"
-      ]
-    },
-    {
       "symbol": "AAOI",
       "name": "Applied Optoelectronics",
       "competitors": [
         "COHR",
         "LITE"
-      ]
-    },
-    {
-      "symbol": "NBIS",
-      "name": "Nebius Group",
-      "competitors": [
-        "CRWV",
-        "ORCL"
       ]
     },
     {
@@ -81,6 +65,33 @@
       "competitors": [
         "ZBRA",
         "ROK"
+      ]
+    },
+    {
+      "symbol": "GEV",
+      "name": "GE Vernova",
+      "competitors": [
+        "CAT",
+        "ETN",
+        "BKR"
+      ]
+    },
+    {
+      "symbol": "GOOG",
+      "name": "Alphabet",
+      "competitors": [
+        "MSFT",
+        "AMZN",
+        "META"
+      ]
+    },
+    {
+      "symbol": "AMZN",
+      "name": "Amazon",
+      "competitors": [
+        "MSFT",
+        "GOOG",
+        "WMT"
       ]
     }
   ],
@@ -148,9 +159,6 @@
       "BTM 신규 계약·선수금",
       "13F 보유 변화는 지연 데이터임을 감안",
       "CloudBurst/Evolve San Marcos 허가의 설비 내역(TCEQ 원문)과 블룸 공식 확인 — 블룸 975 MW 수주는 미확인(SNS 글 기준)"
-    ],
-    "NBIS": [
-      "데이터센터 전력 공급 지연과 가이던스 하단 관련 언급"
     ]
   }
 }

@@ -18,7 +18,8 @@ from config import (
     LOG_LEVEL, LOG_FILE, LOG_FORMAT, DATA_DIR,
     STOCKS_TO_TRACK, DAILY_REPORT_TIME, TIMEZONE,
     ENABLE_FCM_NOTIFICATION, SCENARIO_EPS, SCENARIO_NOTES, VALUATION_MULTIPLES, USER_EVENTS, CHECKLIST,
-    PORTFOLIO, PORTFOLIO_PUBLISH_AMOUNTS, HEADLINE_MIN, HEADLINE_MAX, ANALYST_REPORTS_PER_TICKER, STOCK_NAMES
+    PORTFOLIO, PORTFOLIO_PUBLISH_AMOUNTS, HEADLINE_MIN, HEADLINE_MAX, ANALYST_REPORTS_PER_TICKER, STOCK_NAMES,
+    NEWS_LIMIT
 )
 
 logger = logging.getLogger(__name__)
@@ -68,7 +69,7 @@ def main():
         from scrapers import (
             analyst_changes, competitor_scraper, consensus, dilution, earnings_history, headlines, insiders,
             institutional, news_scraper, options_activity, policy_tracker, price_history, sec_filings, stock_details,
-            summarizer, yfinance_scraper
+            summarizer, valuation_history, yfinance_scraper
         )
         from processors import (
             calendar_events, data_quality, key_points, opinion_material, portfolio, report_generator, signals, tagging,
@@ -94,23 +95,27 @@ def main():
             "News", lambda: news_scraper.fetch_news_bundle(STOCKS_TO_TRACK), {'news': {}, 'analyst': {}})
         news, analyst_articles = bundle.get('news', {}), bundle.get('analyst', {})
         logger.info(f"- {sum(len(items) for items in news.values())} headline(s)")
-        # 리포트(애널리스트 기사): 본문을 읽을 수 있는 최신 후보만 요약하고, 5줄 이상 요약되는 최신 3개만 남긴다
+        # 리포트(애널리스트 기사)는 본문을 읽을 수 있는 최신 후보만 남긴다
         def prepare_reports():
             spare = ANALYST_REPORTS_PER_TICKER + 2
             for ticker in list(analyst_articles):
                 analyst_articles[ticker] = summarizer.keep_readable(analyst_articles[ticker], spare)
         _collect_optional("Readable analyst reports", prepare_reports, None)
-        # 기사 요약 + AI 의견(전망·관심 종목 영향) + AI 호재/악재 판정. 그룹마다 어떤 종목 기사인지 알려 준다.
-        _collect_optional(
-            "News summaries",
-            lambda: summarizer.add_summaries(list(news.values()) + list(analyst_articles.values()),
-                                             contexts=list(news) + list(analyst_articles)), None)
 
-        def trim_reports():
-            for ticker in list(analyst_articles):
-                analyst_articles[ticker] = summarizer.top_with_full_summary(
-                    analyst_articles[ticker], ANALYST_REPORTS_PER_TICKER)
-        _collect_optional("Analyst report selection", trim_reports, None)
+        # 기사·리포트·정책은 기사마다 따로 요약하지 않고 묶음(종목별 기사, 종목별 리포트, 정책 검색어별)을 하나의 기사처럼
+        # 합쳐 짧게 요약한다(요약 + 호재/악재 + AI 의견 각각 하나). 내용 없는 기사는 빼고 묶음마다 최대 N개만 남기며,
+        # 링크는 화면에서 요약 아래에 모아 보여 준다.
+        digests = {'news': {}, 'reports': {}, 'policy': {}}
+
+        def build_article_digests():
+            keys = [('news', t) for t in news] + [('reports', t) for t in analyst_articles]
+            groups = [news[t] if kind == 'news' else analyst_articles[t] for kind, t in keys]
+            keeps = [NEWS_LIMIT if kind == 'news' else ANALYST_REPORTS_PER_TICKER for kind, _ in keys]
+            contexts = [t if kind == 'news' else f"{t}의 애널리스트 리포트·목표가" for kind, t in keys]
+            for (kind, ticker), digest in zip(keys, summarizer.add_digests(groups, keeps, contexts)):
+                if digest:
+                    digests[kind][ticker] = digest
+        _collect_optional("Article digests", build_article_digests, None)
 
         logger.info("Step 4: Collecting SEC filings...")
         filings = _collect_optional(
@@ -146,10 +151,15 @@ def main():
         analyst = _collect_optional("Analyst changes", lambda: analyst_changes.fetch_analyst_changes(STOCKS_TO_TRACK), {})
         holders = _collect_optional("13F holders", lambda: institutional.fetch_institutional(STOCKS_TO_TRACK), {})
         policy = _collect_optional("Policy news", policy_tracker.fetch_policy_news, [])
-        _collect_optional(
-            "Policy summaries", lambda: summarizer.add_summaries([g['articles'] for g in policy],
-                                                                 contexts=[f"정책 검색 '{g['query']}'" for g in policy]),
-            None)
+
+        def build_policy_digests():
+            results = summarizer.add_digests([g['articles'] for g in policy], policy_tracker.PER_QUERY,
+                                             contexts=[f"정책 검색 '{g['query']}'" for g in policy])
+            for group, digest in zip(policy, results):
+                if digest:
+                    digests['policy'][group['query']] = digest
+            policy[:] = [g for g in policy if g['articles']]   # 내용 있는 기사가 하나도 없는 검색어는 뺀다
+        _collect_optional("Policy digests", build_policy_digests, None)
 
         logger.info("Step 5c: Today's headlines (market, economy, commodities, sentiment, politics)...")
         headline_list = _collect_optional(
@@ -164,6 +174,8 @@ def main():
         dilution_data = _collect_optional("Dilution check", lambda: dilution.fetch_dilution(STOCKS_TO_TRACK), {})
         option_data = _collect_optional(
             "Options", lambda: options_activity.fetch_options(STOCKS_TO_TRACK, stock_data, details), {})
+        valuation_data = _collect_optional(
+            "Price and PER history", lambda: valuation_history.fetch_valuation_history(STOCKS_TO_TRACK), {})
         history = _collect_optional("Price history", lambda: price_history.fetch_price_history(STOCKS_TO_TRACK), {})
         signal_data = _collect_optional("Technical signals", lambda: signals.build_signals(history, STOCKS_TO_TRACK), {})
         risk = _collect_optional("Risk metrics", lambda: signals.risk_metrics(history, STOCKS_TO_TRACK), {})
@@ -186,7 +198,8 @@ def main():
             materials = {
                 t: key_points.build_material(
                     t, details.get(t), tagging.tag_news(news.get(t, [])), analyst_articles.get(t, []),
-                    analyst.get(t), {'filings': tagging.tag_filings((filings.get(t) or {}).get('filings', []))})
+                    analyst.get(t), {'filings': tagging.tag_filings((filings.get(t) or {}).get('filings', []))},
+                    news_digest=digests['news'].get(t), report_digest=digests['reports'].get(t))
                 for t in STOCKS_TO_TRACK
             }
             return summarizer.add_key_points(materials)
@@ -207,7 +220,7 @@ def main():
 
         sections = {'details': details, 'news': news, 'filings': filings, 'analyst': analyst,
                     'earnings_history': earnings, 'insiders': insider, 'dilution': dilution_data,
-                    'options': option_data, 'signals': signal_data}
+                    'options': option_data, 'signals': signal_data, 'valuation_history': valuation_data}
         quality = _collect_optional(
             "Data quality", lambda: data_quality.build_data_quality(STOCKS_TO_TRACK, sections), {})
 
@@ -222,6 +235,7 @@ def main():
             'checklist': calendar_events.build_checklists(STOCKS_TO_TRACK, calendar, CHECKLIST),
             'earnings_history': earnings, 'insiders': insider, 'dilution': dilution_data, 'options': option_data,
             'signals': signal_data, 'risk': risk, 'opinions': opinions, 'data_quality': quality,
+            'valuation_history': valuation_data, 'digests': digests,
         }
 
         # CEO social media monitoring is not implemented
