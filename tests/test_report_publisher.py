@@ -51,6 +51,16 @@ def test_report_is_committed_to_the_data_branch_and_the_url_is_pinned_to_the_com
     assert url == f'https://raw.githubusercontent.com/owner/repo/abc1234def5678/{path}'
 
 
+def test_the_on_demand_app_chooses_its_own_file_path(configured, monkeypatch):
+    put = MagicMock(return_value=_ok_response('abc1234def5678'))
+    monkeypatch.setattr(report_publisher.requests, 'put', put)
+
+    url = report_publisher.publish_report(REPORT, path='ondemand/20261204-abc123.json')
+
+    assert put.call_args.args[0] == 'https://api.github.com/repos/owner/repo/contents/ondemand/20261204-abc123.json'
+    assert url == 'https://raw.githubusercontent.com/owner/repo/abc1234def5678/ondemand/20261204-abc123.json'
+
+
 def test_published_file_holds_the_full_report(configured, monkeypatch):
     put = MagicMock(return_value=_ok_response())
     monkeypatch.setattr(report_publisher.requests, 'put', put)

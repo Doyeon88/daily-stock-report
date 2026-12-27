@@ -22,12 +22,14 @@ logger = logging.getLogger(__name__)
 REQUEST_TIMEOUT = 20
 
 
-def publish_report(report: Dict) -> Optional[str]:
+def publish_report(report: Dict, path: Optional[str] = None) -> Optional[str]:
     """
     Commit the full report to the data branch through the GitHub contents API
 
     Args:
         report: Report dictionary from report_generator.generate_report
+        path: File path on the data branch; default reports/<UTC timestamp>.json
+              (the on-demand app uses ondemand/<request id>.json)
 
     Returns:
         str: URL of the committed file, pinned to the commit (available immediately and never
@@ -40,7 +42,7 @@ def publish_report(report: Dict) -> Optional[str]:
         return None
 
     stamp = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')
-    path = f"reports/{stamp}.json"
+    path = path or f"reports/{stamp}.json"
     content = json.dumps(build_full_payload(report), ensure_ascii=False, separators=(',', ':')).encode('utf-8')
 
     try:

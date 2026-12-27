@@ -1,0 +1,50 @@
+name: On-demand Report
+
+# 종목 조회 앱(docs/app.html)이 GitHub API로 실행한다. 입력한 종목으로 매일 리포트와 같은 내용을 만들어
+# report-data 브랜치의 ondemand/<request_id>.json에 저장한다(알림은 보내지 않음). Actions 탭에서 직접 실행해도 된다.
+run-name: On-demand ${{ inputs.tickers }} (${{ inputs.request_id }})
+
+on:
+  workflow_dispatch:
+    inputs:
+      tickers:
+        description: '종목 (쉼표나 공백으로 구분, 최대 10개). 예: BE, NVDA'
+        required: true
+      request_id:
+        description: '결과 파일 이름 (영문·숫자·-, 8~64자). 앱이 정한다'
+        required: true
+
+# 쓰기 권한은 결과(JSON)를 report-data 브랜치에 커밋하려고 필요하다 (notifications/report_publisher.py).
+permissions:
+  contents: write
+  models: read   # GitHub Models로 기사 요약·AI 의견 (이 워크플로의 기본 AI)
+
+jobs:
+  run-report:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Build report
+        # 입력값은 스크립트에 직접 넣지 않고 환경 변수로만 넘긴다(명령 주입 방지). 형식 검사는 ondemand.py가 한다.
+        # ANTHROPIC_API_KEY는 넘기지 않아 AI는 GitHub Models(아래 GITHUB_TOKEN)를 쓴다. 안 되면 기사 발췌문으로 대신한다.
+        # 포트폴리오(PORTFOLIO_JSON)와 알림용 Secret도 넘기지 않는다.
+        env:
+          TICKERS: ${{ inputs.tickers }}
+          REQUEST_ID: ${{ inputs.request_id }}
+          FINNHUB_API_KEY: ${{ secrets.FINNHUB_API_KEY }}
+          SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python ondemand.py

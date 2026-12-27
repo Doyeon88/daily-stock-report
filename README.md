@@ -7,6 +7,7 @@
 - 데이터: yfinance(가격·지표), Google News RSS와 Finnhub(뉴스), SEC EDGAR 또는 Yahoo Finance(공시)
 - 알림: Firebase Cloud Messaging, 리포트 페이지: GitHub Pages(`docs/`)
 - 실행: GitHub Actions 스케줄(권장), 또는 로컬 cron / 작업 스케줄러
+- **종목 조회 앱(액티브):** 원하는 종목을 넣고 새로고침할 때마다 같은 리포트를 새로 만들어 보여 줍니다. 폰에서도 어디서든 `https://doyeon88.github.io/daily-stock-report/app.html` (설정: [SETUP_GUIDE.md](SETUP_GUIDE.md#종목-조회-앱-docsapphtml-필요할-때-직접-실행))
 
 ## 빠른 시작
 
@@ -69,11 +70,12 @@ Firebase 설정, GitHub Actions Secret 등록, 자동화 방법은 [SETUP_GUIDE.
 
 | 경로 | 역할 |
 |---|---|
-| `main.py` | 수집 → 리포트 생성 → 알림 전송. 가격 수집 전부 실패나 알림 미전달 시 종료 코드 1 |
+| `main.py` | 수집 → 리포트 생성(`build_report`) → 알림 전송. 가격 수집 전부 실패나 알림 미전달 시 종료 코드 1 |
+| `ondemand.py` | 종목 조회 앱용: 입력한 종목으로 `build_report`를 돌려 `report-data` 브랜치의 `ondemand/<요청 ID>.json`에 저장(워크플로 `on_demand_report.yml`) |
 | `scrapers/` | 데이터 수집: `yfinance_scraper`(가격), `stock_details`(지표), `news_scraper`, `sec_filings`(8-K 항목·보도자료), `competitor_scraper`, `analyst_changes`, `institutional`(13F), `policy_tracker`, `earnings_history`, `insiders`(Form 4), `dilution`, `options_activity`, `price_history`, `summarizer`(요약·AI 의견) |
 | `processors/` | 리포트 생성과 신호 계산(`report_generator`), 페이지용 데이터(`report_payload`), `tagging`, `valuation`, `portfolio`, `calendar_events`, `signals`(기술적 신호·리스크), `opinion_material`(AI 의견 재료), `data_quality` |
 | `notifications/` | FCM 푸시 알림(`fcm_notifier`), 상세 리포트 저장(`report_publisher`) |
-| `docs/` | GitHub Pages: 토큰 발급 페이지(`index.html`), 리포트 페이지(`report.html`) |
+| `docs/` | GitHub Pages: 토큰 발급 페이지(`index.html`), 리포트 페이지(`report.html`), 종목 조회 앱(`app.html`) |
 | `scheduler/` | 로컬 스케줄러 (`python scheduler/daily_task.py`) |
 | `scripts/sync_schedule.py` | `watchlist.json`의 실행 시각을 GitHub Actions cron에 반영 |
 | `watchlist.json` / `portfolio.example.json` | 종목·시각·이벤트 설정 / 포트폴리오 양식 |

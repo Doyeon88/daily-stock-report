@@ -223,3 +223,21 @@ def test_price_and_per_history_reaches_the_report(monkeypatch):
     assert '주가·PER 이력' not in report['data_quality'][ticker]['missing']
     others = [t for t in main.STOCKS_TO_TRACK if t != ticker]
     assert all('주가·PER 이력' in report['data_quality'][t]['missing'] for t in others)
+
+
+def test_build_report_covers_only_the_requested_tickers(monkeypatch):
+    fetch = MagicMock(return_value={'ZZZ': _ok('ZZZ')})
+    monkeypatch.setattr(yfinance_scraper, 'fetch_stock_data', fetch)
+    monkeypatch.setattr(main, 'USER_EVENTS', [
+        {'date': '2099-01-01', 'label': 'general', 'tickers': []},
+        {'date': '2099-01-01', 'label': 'other ticker', 'tickers': ['BE']},
+        {'date': '2099-01-01', 'label': 'requested ticker', 'tickers': ['ZZZ']},
+    ])
+    build_calendar = MagicMock(return_value=[])
+    monkeypatch.setattr('processors.calendar_events.build_calendar', build_calendar)
+
+    report = main.build_report(['ZZZ'])
+
+    fetch.assert_called_once_with(['ZZZ'])
+    assert list(report['data_quality']) == ['ZZZ']
+    assert [e['label'] for e in build_calendar.call_args.args[2]] == ['general', 'requested ticker']

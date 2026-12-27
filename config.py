@@ -101,6 +101,21 @@ SCENARIO_EPS = {t['symbol']: t['scenario_eps'] for t in _ENTRIES if t.get('scena
 SCENARIO_NOTES = {t['symbol']: t.get('scenario_note', '') for t in _ENTRIES if t.get('scenario_eps')}
 # 직접 입력한 컨센서스(예: Yahoo에 없는 2028년). watchlist.json의 종목에 "consensus_manual": {"2028": {"revenue_m": 3100, "eps": 5.2, "source": "출처"}}
 CONSENSUS_MANUAL = {t['symbol']: t['consensus_manual'] for t in _ENTRIES if t.get('consensus_manual')}
+WATCHLIST_NAMES = dict(STOCK_NAMES)
+_WATCHLIST_COMPETITORS = {t: list(peers) for t, peers in COMPETITOR_MAP.items()}
+
+
+def use_tickers(tickers, names=None):
+    """
+    종목 조회 앱(ondemand.py): 회사명·경쟁사 설정을 입력한 종목으로 바꾼다.
+    관심 목록에 있는 종목은 watchlist.json 값을, 없는 종목은 names(조회한 회사명)를 쓰고 경쟁사는 비운다.
+    수집기들이 같은 dict를 import해 쓰므로 새로 만들지 않고 내용만 바꾼다.
+    """
+    names = names or {}
+    STOCK_NAMES.clear()
+    STOCK_NAMES.update({t: WATCHLIST_NAMES.get(t) or names.get(t) or t for t in tickers})
+    COMPETITOR_MAP.clear()
+    COMPETITOR_MAP.update({t: list(_WATCHLIST_COMPETITORS.get(t, [])) for t in tickers})
 # 시장 맥락으로 함께 보여 줄 지수 (티커, 표시 이름)
 MARKET_CONTEXT = [
     (m['symbol'], m.get('name') or m['symbol']) for m in WATCHLIST.get('market_context', [])

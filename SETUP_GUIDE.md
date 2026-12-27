@@ -281,6 +281,29 @@ pytest
 브랜치가 없거나 커밋에 실패하면 가격 표와 신호만 담은 링크로 대신하므로 알림 탭은 계속 동작합니다.
 이 커밋을 위해 워크플로에 `contents: write` 권한이 있습니다. `[skip ci]`로 커밋해서 테스트나 Pages 배포를 일으키지 않습니다.
 
+#### 종목 조회 앱 (`docs/app.html`, 필요할 때 직접 실행)
+
+매일 리포트는 정해진 시각에 오지만, 종목 조회 앱은 원하는 종목을 넣고 **새로고침**을 누를 때마다 같은 내용을 새로 모읍니다.
+폰이나 PC 어디서든 `https://doyeon88.github.io/daily-stock-report/app.html`을 열면 됩니다. 서버나 PC를 켜 둘 필요는 없습니다.
+
+1. `.github/workflows/on_demand_report.yml`과 `docs/app.html`이 `main`에 올라가 있어야 합니다(Pages 배포 후 열림).
+2. GitHub → Settings → Developer settings → [Fine-grained tokens](https://github.com/settings/personal-access-tokens/new)에서 토큰을 만듭니다.
+   - Repository access: **Only select repositories** → `daily-stock-report`
+   - Permissions: **Actions: Read and write**, **Contents: Read-only**
+   - 만료 기간을 두세요. 토큰은 그 기기의 브라우저(localStorage)에만 저장되고 GitHub API로만 보냅니다. 공용 기기에서는 쓰지 마세요.
+3. 앱 페이지의 **설정**에 토큰을 넣고 저장 → 종목(쉼표·공백 구분, 최대 10개)을 넣고 **새로고침**.
+
+동작: 앱이 GitHub API로 `On-demand Report` 워크플로를 실행합니다(`ondemand.py`). 진행 단계를 보여 주다가 끝나면
+`report-data` 브랜치의 `ondemand/<요청 ID>.json`을 리포트 페이지(`report.html`)로 아래에 띄웁니다. 보통 2~4분 걸립니다.
+페이지를 다시 열면 마지막 결과를 먼저 보여 주고 새로 수집합니다. 마지막 결과가 5분이 안 됐으면 다시 수집하지 않고,
+진행 중인 실행이 있으면 그 실행을 이어서 확인합니다. 주소에 `?t=BE,NVDA`를 붙이면 그 종목으로 시작합니다.
+
+- AI 요약·의견은 GitHub Models(Actions 자동 토큰)를 씁니다. `ANTHROPIC_API_KEY`는 이 워크플로에 넘기지 않습니다.
+  GitHub Models 무료 한도는 매일 리포트와 함께 쓰므로, 너무 자주 새로고침하면 한도에 걸릴 수 있습니다. 그러면 AI 대신 기사 발췌문이 나옵니다.
+- 관심 목록(`watchlist.json`)에 있는 종목은 거기 적힌 회사명·경쟁사·이벤트·체크리스트를 쓰고, 없는 종목은 Yahoo 회사명으로 뉴스를 찾고 경쟁사는 비워 둡니다.
+- 알림은 보내지 않고, 포트폴리오(`PORTFOLIO_JSON`)는 넘기지 않습니다. 결과 파일은 공개 저장소에 남습니다.
+- Actions 탭에서 `On-demand Report` → Run workflow로 직접 실행해도 됩니다(요청 ID는 영문·숫자·`-` 8~64자).
+
 ### 옵션 2: Linux/Mac (Cron)
 
 ```bash
