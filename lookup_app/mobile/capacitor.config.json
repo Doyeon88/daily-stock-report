@@ -1,0 +1,10 @@
+{
+  "appId": "io.github.doyeon88.stocklookup",
+  "appName": "종목 조회",
+  "webDir": "www",
+  "plugins": {
+    "CapacitorHttp": {
+      "enabled": true
+    }
+  }
+}

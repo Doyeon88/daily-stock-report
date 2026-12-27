@@ -1,0 +1,6 @@
+# 빌드할 때 만들어지는 파일 (lookup_app/build_web.py, npm, Capacitor, electron-builder)
+www/
+node_modules/
+package-lock.json
+mobile/android/
+desktop/dist/

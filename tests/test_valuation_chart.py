@@ -17,7 +17,7 @@ pytestmark = pytest.mark.skipif(shutil.which('node') is None, reason='node is no
 
 def _run(expression: str):
     script = f"const r = require({json.dumps(REPORT_JS)}); process.stdout.write(JSON.stringify({expression}));"
-    done = subprocess.run(['node', '-e', script], capture_output=True, text=True, timeout=30)
+    done = subprocess.run(['node', '-e', script], capture_output=True, text=True, encoding='utf-8', timeout=30)
     assert done.returncode == 0, done.stderr
     return json.loads(done.stdout)
 
@@ -134,7 +134,7 @@ def test_report_page_draws_the_chart_in_the_ticker_tab():
         heading: made.filter((e) => e.tag === 'h3' && /주가와 PER/.test(e.textContent)).length,
       }));
     """ % (json.dumps(REPORT_JS), json.dumps(_entry()))
-    done = subprocess.run(['node', '-e', script], capture_output=True, text=True, timeout=30)
+    done = subprocess.run(['node', '-e', script], capture_output=True, text=True, encoding='utf-8', timeout=30)
     assert done.returncode == 0, done.stderr
     result = json.loads(done.stdout)
     assert result['svg'].startswith('<svg class="chart"') and result['notes'] == 1 and result['heading'] == 1
@@ -155,6 +155,6 @@ def test_report_page_skips_the_section_without_history():
       r.renderReport(doc, { t: '2026-01-01T07:00:00+09:00', s: [['A', 10, 9, 1, 11.1, 100, null]], g: [] });
       process.stdout.write(JSON.stringify({ wraps: made.filter((e) => e.className === 'chart-wrap').length }));
     """ % json.dumps(REPORT_JS)
-    done = subprocess.run(['node', '-e', script], capture_output=True, text=True, timeout=30)
+    done = subprocess.run(['node', '-e', script], capture_output=True, text=True, encoding='utf-8', timeout=30)
     assert done.returncode == 0, done.stderr
     assert json.loads(done.stdout) == {'wraps': 0}

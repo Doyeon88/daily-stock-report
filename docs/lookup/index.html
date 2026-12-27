@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#1a73e8">
+  <title>종목 조회</title>
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="icon" href="./icon-192.png">
+  <link rel="apple-touch-icon" href="./icon-192.png">
+  <style>
+    :root { color-scheme: light dark; --line: #8884; --muted: #888; --accent: #1a73e8; --heart: #e8336b; }
+    html, body { height: 100%; }
+    body { margin: 0; display: flex; flex-direction: column; height: 100dvh; font-family: system-ui, sans-serif; line-height: 1.5;
+           padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left); box-sizing: border-box; }
+    header { flex: 0 0 auto; border-bottom: 1px solid var(--line); }
+    .inner { max-width: 640px; margin: 0 auto; padding: .6rem 1rem .5rem; }
+    h1 { font-size: 1.1rem; margin: 0 0 .4rem; }
+    form { display: flex; gap: .4rem; }
+    input { font: inherit; padding: .4rem .65rem; border: 1px solid var(--line); border-radius: .5rem; background: Canvas; color: CanvasText; min-width: 0; }
+    #search { flex: 1 1 auto; }
+    button { font: inherit; padding: .35rem .8rem; border-radius: .5rem; border: 1px solid CanvasText; background: CanvasText; color: Canvas; cursor: pointer; white-space: nowrap; }
+    button.plain { background: transparent; color: inherit; border-color: var(--line); }
+    button:disabled { opacity: .55; cursor: default; }
+    #results { list-style: none; margin: .35rem 0 0; padding: 0; border: 1px solid var(--line); border-radius: .5rem; max-height: 45vh; overflow-y: auto; }
+    #results li { display: flex; align-items: center; gap: .2rem; border-bottom: 1px solid var(--line); }
+    #results li:last-child { border-bottom: 0; }
+    .choice { flex: 1 1 auto; display: flex; gap: .5rem; align-items: baseline; text-align: left; background: transparent; color: inherit; border: 0; border-radius: 0; padding: .5rem .4rem; min-width: 0; }
+    .choice-name { color: var(--muted); font-size: .85rem; overflow: hidden; text-overflow: ellipsis; }
+    .heart { background: transparent; border: 0; color: var(--heart); font-size: 1.15rem; line-height: 1; padding: .35rem .5rem; }
+    .note { color: var(--muted); font-size: .8rem; margin: .3rem 0 0; }
+    .fav-head { display: flex; align-items: center; justify-content: space-between; gap: .5rem; margin-top: .55rem; }
+    .fav-head h2 { font-size: .9rem; margin: 0; }
+    .fav-head h2 span { color: var(--muted); font-weight: 400; font-size: .8rem; margin-left: .3rem; }
+    #favorites { display: flex; flex-wrap: wrap; gap: .35rem; margin-top: .35rem; }
+    .chip { display: inline-flex; align-items: center; border: 1px solid var(--line); border-radius: 1rem; padding-left: .15rem; }
+    .chip-name { background: transparent; color: inherit; border: 0; font-weight: 700; font-size: .85rem; padding: .15rem .25rem .15rem .45rem; }
+    .chip .heart { font-size: .95rem; padding: .15rem .45rem .15rem .1rem; }
+    #status { font-size: .85rem; color: var(--muted); margin-top: .45rem; min-height: 1.3em; }
+    #status.error { color: #d93025; }
+    #status a { color: inherit; }
+    details { font-size: .85rem; margin-top: .3rem; }
+    details > summary { cursor: pointer; color: var(--muted); }
+    details .row { display: flex; gap: .4rem; margin: .4rem 0; }
+    details .row input { flex: 1 1 auto; }
+    details ol { margin: .2rem 0; padding-left: 1.2rem; }
+    main { flex: 1 1 auto; display: flex; min-height: 0; }
+    #report-frame { flex: 1 1 auto; width: 100%; border: 0; }
+    #empty { max-width: 640px; margin: 1.5rem auto; padding: 0 1rem; color: var(--muted); font-size: .9rem; }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="inner">
+      <h1>🔎 종목 조회</h1>
+      <form id="search-form" role="search" autocomplete="off">
+        <input id="search" type="search" placeholder="티커나 영문 회사명 (예: NVDA, Nvidia)" aria-label="종목 검색" spellcheck="false" enterkeyhint="search">
+        <button type="submit">분석</button>
+      </form>
+      <ul id="results" aria-label="검색 결과" hidden></ul>
+      <p id="search-note" class="note" hidden>웹 브라우저에서는 회사명 검색이 막혀 있어 종목코드(예: NVDA)로 찾습니다. 안드로이드·윈도우 앱에서는 회사명으로도 찾을 수 있습니다.</p>
+
+      <div class="fav-head">
+        <h2>♥ 즐겨찾기<span id="favorites-count"></span></h2>
+        <button id="run-favorites" type="button" class="plain">즐겨찾기 분석</button>
+      </div>
+      <div id="favorites" aria-label="즐겨찾기"></div>
+      <p id="favorites-empty" class="note" hidden>즐겨찾기가 없습니다. 검색 결과의 ♡를 눌러 추가하세요. 앱을 열면 즐겨찾기를 바로 분석합니다.</p>
+
+      <div id="status" role="status" aria-live="polite"></div>
+      <details id="settings">
+        <summary>설정 (GitHub 토큰)</summary>
+        <div class="row">
+          <input id="token" type="password" placeholder="github_pat_..." aria-label="GitHub 토큰">
+          <button id="save-token" type="button">저장</button>
+          <button id="clear-token" type="button" class="plain">지우기</button>
+        </div>
+        <ol>
+          <li><a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">Fine-grained 토큰 만들기</a></li>
+          <li>Repository access: <b>Only select repositories</b> → daily-stock-report</li>
+          <li>Permissions: <b>Actions: Read and write</b>, <b>Contents: Read-only</b></li>
+        </ol>
+        <p class="note">토큰은 이 기기에만 저장되고 GitHub API로만 보냅니다. 웹(github.io)에서는 같은 주소(doyeon88.github.io)의 다른 페이지도 읽을 수 있는 곳에 저장되니, 이 저장소만 고른 토큰으로 만들고 만료 기간을 두세요. 공용 기기에서는 쓰지 마세요.</p>
+      </details>
+    </div>
+  </header>
+  <main>
+    <p id="empty">앱을 열면 ♥ 즐겨찾기 종목을 바로 분석합니다. 다른 종목은 위에서 검색해 누르면 됩니다. GitHub Actions에서 매일 리포트와 같은 내용을 새로 모아 여기에 보여 줍니다(보통 2~4분). 즐겨찾기 결과가 5분이 안 됐으면 다시 분석하지 않고 그대로 보여 줍니다.</p>
+    <iframe id="report-frame" title="리포트" hidden></iframe>
+  </main>
+  <script src="./app.js"></script>
+</body>
+</html>

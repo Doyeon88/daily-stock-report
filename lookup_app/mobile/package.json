@@ -1,0 +1,16 @@
+{
+  "name": "stock-lookup-mobile",
+  "version": "1.0.0",
+  "private": true,
+  "description": "종목 조회 앱 - 안드로이드 (Capacitor). 빌드는 .github/workflows/lookup_app.yml 참고",
+  "scripts": {
+    "web": "python ../build_web.py www"
+  },
+  "dependencies": {
+    "@capacitor/android": "^9.2.1",
+    "@capacitor/core": "^9.2.1"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^9.2.1"
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "name": "종목 조회",
+  "short_name": "종목 조회",
+  "description": "종목을 검색하고 즐겨찾기 종목을 바로 분석하는 앱 (daily-stock-report)",
+  "lang": "ko",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#1a73e8",
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" }
+  ]
+}

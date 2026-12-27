@@ -32,7 +32,7 @@ function text(el) { return all(el).map((e) => e.textContent).filter(Boolean).joi
 
 
 def _run(body: str):
-    done = subprocess.run(['node', '-e', PRELUDE + body], capture_output=True, text=True, timeout=30)
+    done = subprocess.run(['node', '-e', PRELUDE + body], capture_output=True, text=True, encoding='utf-8', timeout=30)
     assert done.returncode == 0, done.stderr
     return json.loads(done.stdout)
 

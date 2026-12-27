@@ -1,0 +1,132 @@
+name: Stock Lookup App
+
+# 종목 조회 앱(docs/lookup/)을 안드로이드 APK와 윈도우 설치 파일로 만든다. 매일 리포트와는 따로 동작한다(stock_lookup/README.md).
+# 앱 파일이 바뀐 채로 main에 푸시되거나 Actions 탭에서 직접 실행하면 빌드한다.
+# 만든 파일은 각 실행의 Artifacts(android, windows)와 Releases의 'lookup-app' 항목(최신 빌드로 교체)에 올라간다.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'docs/lookup/**'
+      - 'docs/report.html'
+      - 'docs/report.js'
+      - 'lookup_app/**'
+      - '.github/workflows/lookup_app.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lookup-app
+  cancel-in-progress: true
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      # 서명 키가 빌드마다 바뀌면 폰에서 업데이트 설치가 거절된다. 같은 디버그 키를 캐시로 이어 쓴다
+      # (7일 넘게 빌드가 없어 캐시가 지워지면 키가 바뀌므로, 그때는 앱을 지우고 새로 설치)
+      - name: Reuse the signing key
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: lookup-app-debug-keystore
+
+      - name: Collect web files
+        run: python3 lookup_app/build_web.py lookup_app/mobile/www
+
+      - name: Create the Android project
+        working-directory: lookup_app/mobile
+        run: |
+          npm install --no-audit --no-fund
+          npx cap add android
+          # 앱 아이콘: 기본 Capacitor 아이콘 대신 docs/lookup/icon-192.png
+          res=android/app/src/main/res
+          for dir in "$res"/mipmap-*dpi; do
+            cp ../../docs/lookup/icon-192.png "$dir/ic_launcher.png"
+            cp ../../docs/lookup/icon-192.png "$dir/ic_launcher_round.png"
+          done
+          rm -rf "$res/mipmap-anydpi-v26"
+          npx cap sync android
+
+      - name: Build APK
+        working-directory: lookup_app/mobile/android
+        run: ./gradlew assembleDebug --no-daemon
+
+      - name: Collect APK
+        run: |
+          mkdir -p out
+          cp lookup_app/mobile/android/app/build/outputs/apk/debug/app-debug.apk out/stock-lookup.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android
+          path: out/stock-lookup.apk
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Collect web files
+        run: python lookup_app/build_web.py lookup_app/desktop/www
+
+      - name: Build installer
+        working-directory: lookup_app/desktop
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'   # 코드 서명 인증서 없음 (처음 실행할 때 Windows 경고가 뜸)
+        run: |
+          npm install --no-audit --no-fund
+          npm run dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: |
+            lookup_app/desktop/dist/stock-lookup-setup.exe
+            lookup_app/desktop/dist/stock-lookup-portable.exe
+
+  release:
+    needs: [android, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write   # Releases에 파일을 올리려고 필요
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
+
+      - name: Publish to the 'lookup-app' release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release delete lookup-app --cleanup-tag --yes || true
+          gh release create lookup-app out/* \
+            --target "$GITHUB_SHA" \
+            --title "종목 조회 앱 (최신 빌드)" \
+            --notes "안드로이드: stock-lookup.apk를 폰에서 내려받아 설치(출처를 알 수 없는 앱 설치 허용 필요). 윈도우: stock-lookup-setup.exe(설치) 또는 stock-lookup-portable.exe(설치 없이 실행). 빌드 커밋 ${GITHUB_SHA::7}" \
+            --latest=false
